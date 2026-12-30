@@ -102,6 +102,8 @@ pub const FAR: u32 = 1000000
 pub const COLS: u64 = 44
 pub const ROWS: u64 = 34
 pub const CEILING: f32 = 3.0
+/// The model is 1.84 m at scale 1, and doorways are 2.49 m high.
+pub const BRUTE_SCALE: f32 = 1.3
 
 /// The hospital, one letter per square metre. `#` wall, `W` window, `D` doorway, `*` lamp.
 /// Letters are furniture (see `furniture`), at the top left of the squares it covers. Lower case
@@ -385,7 +387,7 @@ pub fn spawn(mut g: Game, mut zs: [Zombie], cells: [Cell]) -> bool {
         let vary = 0.85 + random(mut g) * 0.3
         let hp: f32 = if kind == BRUTE { 260.0 } else if kind == RUNNER { 60.0 } else { 100.0 }
         let base: f32 = if kind == BRUTE { 1.5 } else if kind == RUNNER { 3.9 } else { 2.0 }
-        let scale: f32 = if kind == BRUTE { 1.45 } else if kind == RUNNER { 0.92 } else { 1.0 }
+        let scale: f32 = if kind == BRUTE { BRUTE_SCALE } else if kind == RUNNER { 0.92 } else { 1.0 }
         zs[i] = Zombie {
             x: p.x, z: p.z, fx: 0.0, fz: 1.0, hp, speed: base * haste * vary, scale
             timer: 0.0, bite: 0.0, stride: random(mut g) * 6.0, state: RISING, kind
@@ -563,6 +565,17 @@ priv fn hunt(mut g: Game, mut z: Zombie, zs: [Zombie], me: u64, props: [Prop], c
                 best = d
                 vx = center_x(col + dc) - z.x
                 vz = center_z(row + dr) - z.z
+                if z.kind != BRUTE { continue }
+                // Brutes only fit through the middle of a doorway, so they line up with it first.
+                let ahead = cell_kind(cells, col + dc, row + dr) == DOOR
+                let c = if ahead { col + dc } else { col }
+                let r = if ahead { row + dr } else { row }
+                if cell_kind(cells, c, r) != DOOR { continue }
+                for s in 0..2 {
+                    let side = s.to_i64() * 2 - 1
+                    if cell_kind(cells, c + side, r) == DOOR { vx = (center_x(c) + side.to_f32() * 0.5 - z.x) * 4.0 }
+                    if cell_kind(cells, c, r + side) == DOOR { vz = (center_z(r) + side.to_f32() * 0.5 - z.z) * 4.0 }
+                }
             }
         }
         let l = std.f32.max(std.f32.sqrt(vx * vx + vz * vz), 0.001)

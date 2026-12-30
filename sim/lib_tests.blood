@@ -55,9 +55,16 @@ test "zombies find their way from the far corner rooms" {
         let x: f32 = if corner % 2 == 0 { -14.5 } else { 19.5 }
         let z: f32 = if corner < 2 { -12.5 } else { 14.5 }
         let p = resolve(x, z, 0.6, props, cells)
-        let brute = Zombie { scale: 1.45, ..walker(p.x, p.z) }
+        let brute = Zombie { scale: BRUTE_SCALE, kind: BRUTE, ..walker(p.x, p.z) }
         let zs: Vec<Zombie> = [brute]
-        for _i in 0..1900 { step(mut g, mut zs, props, mut cells, 0.016, 0.0, 0.0, false) }
+        for _i in 0..1900 {
+            step(mut g, mut zs, props, mut cells, 0.016, 0.0, 0.0, false)
+            // Its shoulders are 0.55 m from the middle at scale 1. The rest is the door frame.
+            if cell_kind(cells, col_of(zs[0].x), row_of(zs[0].z)) == DOOR {
+                let q = resolve(zs[0].x, zs[0].z, 0.55 * BRUTE_SCALE + 0.07, [], cells)
+                assert q.x == zs[0].x && q.z == zs[0].z
+            }
+        }
         assert g.hp < 100.0
     }
 }

@@ -324,8 +324,8 @@ def build_surfaces():
     # Above a doorway, and the thickness of the wall beside it.
     q, uv = [], []
     for z, s in ((.5, 1), (-.5, -1)):
-        q += [(-s, 2.25, z), (s, 2.25, z), (s, 3, z), (-s, 3, z)]
-        uv += [(0, .75), (.5, .75), (.5, 1), (0, 1)]
+        q += [(-s, 2.55, z), (s, 2.55, z), (s, 3, z), (-s, 3, z)]
+        uv += [(0, .85), (.5, .85), (.5, 1), (0, 1)]
     flat('lintel', q, uv, wall)
     for name, face in (('floor', floor_face), ('ceiling', ceiling_face)):
         m = material(name, surface(name, 4, 4, 192, face))
@@ -495,10 +495,10 @@ def furniture():
 
     p = []                                                                       # door frame, 2 m wide, one leaf swung open
     for s in (-1, 1):
-        p += [box((.08, 2.25, 1.06), (s * .97, 1.125, 0), '5b4a36')]
-    p += [box((2.02, .08, 1.06), (0, 2.23, 0), '5b4a36')]
+        p += [box((.08, 2.55, 1.06), (s * .97, 1.275, 0), '5b4a36')]
+    p += [box((2.02, .08, 1.06), (0, 2.53, 0), '5b4a36')]
     prop('doorframe', p)
-    p = [box((.9, 2.12, .05), (.45, 1.08, 0), '71836f'), box((.94, .3, .06), (.45, .2, 0), STEEL, bevel=.004)]
+    p = [box((.9, 2.44, .05), (.45, 1.24, 0), '71836f'), box((.94, .3, .06), (.45, .2, 0), STEEL, bevel=.004)]
     p += [box((.3, .42, .056), (.45, 1.6, 0), '1b2422', bevel=0)] + [box((.34, .03, .07), (.45, y, 0), '4f5f50') for y in (1.38, 1.82)] + [box((.03, .46, .07), (x, 1.6, 0), '4f5f50') for x in (.29, .61)]
     p += [ball(.06, (.82, 1.02, s * .06), STEEL, n=8) for s in (-1, 1)]
     prop('door', p, blood=[((.6, 1.15, .03), .28)])
