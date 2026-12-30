@@ -46,6 +46,17 @@ button { font: inherit; color: var(--night); background: var(--bone); border: 0;
 .keys dd { color: var(--moss); }
 .keys-touch, #touch { display: none; }
 
+#openreport { padding: 4px 0; background: none; color: var(--moss); font-size: 15px; text-decoration: underline; text-underline-offset: 3px; }
+#openreport:hover { color: var(--bone); }
+#report { margin: auto; width: min(640px, 92vw); max-height: 90vh; padding: 24px; border: 1px solid #9fb08a66; background: var(--night); color: var(--bone); }
+#report[open] { display: flex; flex-direction: column; gap: 14px; }
+#report::backdrop { background: #000a; }
+#report h2 { font-size: 28px; line-height: 1; }
+#report p { font-weight: 500; }
+#report textarea { height: 38vh; padding: 10px; resize: none; border: 0; background: #0006; color: var(--bone); font: 12px/1.5 ui-monospace, Consolas, monospace; user-select: text; -webkit-user-select: text; touch-action: auto; }
+#report button { padding: 10px 20px; }
+#closereport { background: #ffffff1f; color: var(--bone); }
+
 .touch .keys { display: none; }
 .touch .keys-touch, .touch #touch { display: block; }
 .touch #hud .bl { top: 92px; bottom: auto; width: 130px; }

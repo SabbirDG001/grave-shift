@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { loadSim, MAG, EYE, RISE_TIME, DEATH_TIME, RELOAD_TIME, FREE, RISING, HUNTING, DYING } from './sim.js';
 import { buildWorld, makeZombie, poseZombie, makeGun, makeGore } from './models.js';
 import * as audio from './audio.js';
+import { recordMouse, recordFrame, clearReport, buildReport } from './report.js';
 
 const $ = (id) => document.getElementById(id);
 const touch = matchMedia('(pointer: coarse)').matches;
@@ -67,7 +68,7 @@ const saveBest = (n) => { try { localStorage.setItem('grave-shift-best', n); } c
 
 const keys = new Set(), stick = { x: 0, y: 0 };
 // `tapped` keeps a press that starts and ends between two frames.
-let firing = false, tapped = false, everLocked = false;
+let firing = false, tapped = false, everLocked = false, rawMouse = 'not used';
 
 function look(dx, dy, k) {
   aim.yaw -= dx * k * sensitivity;
@@ -89,7 +90,9 @@ let pace = 0, lockedAt = -Infinity;
 function mouseLook(e) {
   const size = Math.hypot(e.movementX, e.movementY), glitch = size > 120 + pace * 5;
   pace += (Math.min(size, 200) - pace) * 0.3;
-  if (glitch || performance.now() - lockedAt < 80) return;
+  const skip = glitch || performance.now() - lockedAt < 80;
+  recordMouse(e.movementX, e.movementY, skip);
+  if (skip) return;
   look(e.movementX, e.movementY, 0.0018);
 }
 
@@ -105,7 +108,8 @@ function releaseInput() {
 }
 
 addEventListener('keydown', (e) => {
-  if (e.repeat) return;
+  if (e.code === 'F2') { e.preventDefault(); if (!e.repeat) openReport(); return; }
+  if (e.repeat || $('report').open) return;
   if (e.code === 'KeyM') { call(audio.toggleMute() ? 'Sound off' : 'Sound on'); return; }
   if (mode !== 'playing') return;
   if (e.code === 'Escape') { pause(); return; }
@@ -191,7 +195,32 @@ function pause() {
   showMenu('Paused', `Wave ${Math.max(game.wave, 1)}, ${game.score} points so far.`, 'Resume');
 }
 
+function openReport() {
+  if ($('report').open) return;
+  pause();
+  $('reporttext').value = buildReport(renderer.getContext(), {
+    Controls: touch ? 'touch' : 'mouse and keyboard', 'Raw mouse input': rawMouse, 'Aim speed': sensitivity,
+    'Reduced motion': calm ? 'on' : 'off',
+    Game: `${mode}, wave ${game.wave}, ${game.alive} zombies, ${renderer.info.render.calls} draw calls`,
+  });
+  $('copy').textContent = 'Copy report';
+  $('report').showModal();
+}
+$('openreport').addEventListener('click', openReport);
+$('closereport').addEventListener('click', () => $('report').close());
+$('copy').addEventListener('click', async () => {
+  const box = $('reporttext');
+  try {
+    await navigator.clipboard.writeText(box.value);
+    $('copy').textContent = 'Copied';
+  } catch {
+    box.select();
+    $('copy').textContent = document.execCommand('copy') ? 'Copied' : 'Press Ctrl+C to copy';
+  }
+});
+
 function reset() {
+  clearReport();
   sim.start();
   gore.clear();
   aim.yaw = aim.pitch = yaw = pitch = recoil = hurt = flash = mark = 0;
@@ -205,9 +234,11 @@ async function play() {
       // Raw input skips the system's mouse acceleration. Not every system offers it.
       try {
         await canvas.requestPointerLock({ unadjustedMovement: true });
+        rawMouse = 'on';
       } catch (err) {
         if (err.name !== 'NotSupportedError') throw err;
         await canvas.requestPointerLock();
+        rawMouse = 'not available';
       }
     } catch {
       // Browsers refuse to lock again right after Esc. Stay on the menu and let the player retry.
@@ -414,9 +445,13 @@ function frame(dt) {
 
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
-  const dt = Math.min(Math.max((now - last) / 1000, 0), 0.05);
+  const ms = Math.max(now - last, 0);
   last = now;
-  frame(dt);
+  frame(Math.min(ms / 1000, 0.05));
+  if (mode === 'playing') {
+    const moving = keys.size > 0 || stick.x !== 0 || stick.y !== 0;
+    recordFrame(ms, camera.rotation.x, camera.rotation.y, [moving && 'move', recoil > 0 && 'shot', hurt > 0 && 'hurt'].filter(Boolean).join('+'));
+  }
 });
 const best = readBest();
 if (best) $('lead').textContent += ` Best score: ${best}.`;

@@ -40,9 +40,18 @@
     <div><dt>R</dt><dd>reload</dd></div>
     <div><dt>M</dt><dd>sound on or off</dd></div>
     <div><dt>Esc</dt><dd>pause</dd></div>
+    <div><dt>F2</dt><dd>problem report</dd></div>
   </dl>
   <p class="keys-touch">Left thumb moves. Right thumb aims.</p>
+  <button id="openreport" type="button">Report a problem</button>
 </main>
+
+<dialog id="report" aria-labelledby="reporttitle">
+  <h2 id="reporttitle">Problem report</h2>
+  <p>This holds the last 6 seconds of play, plus your browser, graphics card and window size. It stays on your device unless you copy it and share it.</p>
+  <textarea id="reporttext" readonly spellcheck="false" aria-label="Report text"></textarea>
+  <div><button id="copy" type="button">Copy report</button> <button id="closereport" type="button">Close</button></div>
+</dialog>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

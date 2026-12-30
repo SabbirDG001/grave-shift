@@ -31,6 +31,10 @@ Set the aim speed with the slider on the start and pause screens.
 
 A headshot does almost three times the damage and scores double. Runners arrive in wave 2 and brutes in wave 3. Clearing a wave restores 30 health.
 
+## Report a problem
+
+Press F2 right after something goes wrong, or use **Report a problem** on the pause screen. The game shows the last 6 seconds of mouse readings, camera angles and frame times for you to copy. Nothing is sent automatically.
+
 ## Change the rules
 
 Install Blood 0.0.26, Clang 16 or later, and `wasm-ld`. This runs the tests and rebuilds `game.wasm`:
