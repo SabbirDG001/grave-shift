@@ -1,0 +1,393 @@
+/// Grave Shift: the whole game simulation. No rendering, no I/O, no globals.
+///
+/// JavaScript owns the memory. It allocates one `Game`, a slice of `Zombie`s and a slice of
+/// `Obstacle`s, and passes them to every call. All fields are 4 bytes wide, so the renderer
+/// reads them straight out of WebAssembly memory. Field order here must match `src/sim.js`.
+namespace sim
+
+pub const ARENA: f32 = 34.0
+pub const PLAYER_RADIUS: f32 = 0.45
+pub const MAG_SIZE: u32 = 12
+pub const RELOAD_TIME: f32 = 1.2
+pub const FIRE_DELAY: f32 = 0.17
+pub const WAVE_BREAK: f32 = 4.0
+pub const RISE_TIME: f32 = 1.1
+pub const DEATH_TIME: f32 = 1.6
+
+/// Zombie states.
+pub const FREE: u32 = 0
+pub const RISING: u32 = 1
+pub const HUNTING: u32 = 2
+pub const DYING: u32 = 3
+
+/// Zombie kinds.
+pub const WALKER: u32 = 0
+pub const RUNNER: u32 = 1
+pub const BRUTE: u32 = 2
+
+@repr(C)
+pub struct Game {
+    pub x: f32
+    pub z: f32
+    pub hp: f32
+    pub cooldown: f32
+    pub reload: f32
+    pub wave_timer: f32
+    pub spawn_timer: f32
+    /// Length of the last bullet's path.
+    pub shot_dist: f32
+    /// 1 when the last hit was a headshot.
+    pub shot_head: u32
+    pub ammo: u32
+    pub score: u32
+    pub kills: u32
+    pub wave: u32
+    pub to_spawn: u32
+    pub alive: u32
+    pub over: u32
+    pub rng: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct Zombie {
+    pub x: f32
+    pub z: f32
+    /// Unit vector the zombie faces.
+    pub fx: f32
+    pub fz: f32
+    pub hp: f32
+    pub speed: f32
+    pub scale: f32
+    /// Seconds spent in the current state.
+    pub timer: f32
+    /// Seconds until it can bite again.
+    pub bite: f32
+    /// Distance walked, which drives the leg animation.
+    pub stride: f32
+    pub state: u32
+    pub kind: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct Obstacle {
+    pub x: f32
+    pub z: f32
+    pub r: f32
+    pub h: f32
+    /// 0 tree, 1 gravestone, 2 rock.
+    pub kind: u32
+}
+
+@derive(Copy)
+pub struct Spot { pub x: f32, pub z: f32 }
+
+/// xorshift32, mapped to [0, 1).
+pub fn random(mut g: Game) -> f32 {
+    let r = g.rng
+    r ^= r << 13
+    r ^= r >> 17
+    r ^= r << 5
+    g.rng = r
+    (r >> 8).to_f32() / 16777216.0
+}
+
+pub fn wave_size(wave: u32) -> u32 { 3 + wave * 3 }
+
+/// Pushes a circle out of every obstacle, then back inside the fence.
+pub fn resolve(x: f32, z: f32, radius: f32, obs: [Obstacle]) -> Spot {
+    let p = Spot { x, z }
+    for o in obs {
+        let dx = p.x - o.x
+        let dz = p.z - o.z
+        let gap = o.r + radius
+        let d2 = dx * dx + dz * dz
+        if d2 < gap * gap {
+            let d = std.f32.sqrt(d2)
+            if d > 0.0001 {
+                p.x = o.x + dx / d * gap
+                p.z = o.z + dz / d * gap
+            } else {
+                p.x = o.x + gap
+            }
+        }
+    }
+    let lim = ARENA - radius
+    Spot { x: std.f32.clamp(p.x, -lim, lim), z: std.f32.clamp(p.z, -lim, lim) }
+}
+
+/// Distance along a unit ray to an upright cylinder standing on the ground, or -1.
+pub fn hit_cylinder(ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, cx: f32, cz: f32, r: f32, h: f32) -> f32 {
+    let a = dx * dx + dz * dz
+    if a < 0.000001 { return -1.0 }
+    let ex = ox - cx
+    let ez = oz - cz
+    let b = ex * dx + ez * dz
+    let c = ex * ex + ez * ez - r * r
+    let disc = b * b - a * c
+    if disc < 0.0 { return -1.0 }
+    let t = (-b - std.f32.sqrt(disc)) / a
+    let y = oy + dy * t
+    if t < 0.0 || y < 0.0 || y > h { -1.0 } else { t }
+}
+
+/// Distance along a unit ray to a sphere, or -1.
+pub fn hit_sphere(ox: f32, oy: f32, oz: f32, dx: f32, dy: f32, dz: f32, cx: f32, cy: f32, cz: f32, r: f32) -> f32 {
+    let ex = ox - cx
+    let ey = oy - cy
+    let ez = oz - cz
+    let b = ex * dx + ey * dy + ez * dz
+    let c = ex * ex + ey * ey + ez * ez - r * r
+    let disc = b * b - c
+    if disc < 0.0 { return -1.0 }
+    let t = -b - std.f32.sqrt(disc)
+    if t < 0.0 { -1.0 } else { t }
+}
+
+pub fn spawn(mut g: Game, mut zs: [Zombie], obs: [Obstacle]) -> bool {
+    for i in 0..zs.len() {
+        if zs[i].state != FREE { continue }
+        // Try a few spots and keep the first that is not on top of the player.
+        let x: f32 = 0.0
+        let z: f32 = 0.0
+        for _t in 0..12 {
+            x = (random(mut g) * 2.0 - 1.0) * (ARENA - 2.0)
+            z = (random(mut g) * 2.0 - 1.0) * (ARENA - 2.0)
+            let dx = x - g.x
+            let dz = z - g.z
+            if dx * dx + dz * dz > 196.0 { break }
+        }
+        let p = resolve(x, z, 0.6, obs)
+        let roll = random(mut g)
+        let kind = if g.wave >= 3 && roll < 0.12 { BRUTE } else if g.wave >= 2 && roll < 0.4 { RUNNER } else { WALKER }
+        let haste = 1.0 + std.f32.min(g.wave.to_f32() * 0.05, 0.6)
+        let vary = 0.85 + random(mut g) * 0.3
+        let hp: f32 = if kind == BRUTE { 260.0 } else if kind == RUNNER { 60.0 } else { 100.0 }
+        let base: f32 = if kind == BRUTE { 1.5 } else if kind == RUNNER { 3.9 } else { 2.0 }
+        let scale: f32 = if kind == BRUTE { 1.45 } else if kind == RUNNER { 0.92 } else { 1.0 }
+        zs[i] = Zombie {
+            x: p.x, z: p.z, fx: 0.0, fz: 1.0, hp, speed: base * haste * vary, scale
+            timer: 0.0, bite: 0.0, stride: random(mut g) * 6.0, state: RISING, kind
+        }
+        g.to_spawn -= 1
+        g.alive += 1
+        return true
+    }
+    false
+}
+
+/// Lays out trees, gravestones and rocks, leaving the middle clear for the player.
+@export("sim_layout")
+pub fn layout(mut obs: [Obstacle], seed: u32) {
+    let g = fresh(seed)
+    let n = obs.len()
+    for i in 0..n {
+        let kind: u32 = if i % 5 < 2 { 0 } else if i % 5 < 4 { 1 } else { 2 }
+        let r: f32 = if kind == 0 { 0.45 } else if kind == 1 { 0.5 } else { 0.9 + random(mut g) * 0.6 }
+        let h: f32 = if kind == 0 { 6.0 } else if kind == 1 { 1.1 } else { r * 0.8 }
+        let x: f32 = 0.0
+        let z: f32 = 0.0
+        for _t in 0..40 {
+            x = (random(mut g) * 2.0 - 1.0) * (ARENA - 3.0)
+            z = (random(mut g) * 2.0 - 1.0) * (ARENA - 3.0)
+            let ok = x * x + z * z > 36.0
+            for j in 0..i {
+                let dx = x - obs[j].x
+                let dz = z - obs[j].z
+                let gap = r + obs[j].r + 1.8
+                if dx * dx + dz * dz < gap * gap { ok = false }
+            }
+            if ok { break }
+        }
+        obs[i] = Obstacle { x, z, r, h, kind }
+    }
+}
+
+pub fn fresh(seed: u32) -> Game {
+    Game {
+        x: 0.0, z: 0.0, hp: 100.0, cooldown: 0.0, reload: 0.0, wave_timer: 2.0, spawn_timer: 0.0
+        shot_dist: 0.0, shot_head: 0, ammo: MAG_SIZE, score: 0, kills: 0, wave: 0, to_spawn: 0
+        alive: 0, over: 0, rng: if seed == 0 { 1 } else { seed }
+    }
+}
+
+/// Starts a new run.
+@export("sim_start")
+pub fn start(mut g: Game, mut zs: [Zombie], seed: u32) {
+    g = fresh(seed)
+    for i in 0..zs.len() { zs[i].state = FREE }
+}
+
+@export("sim_reload")
+pub fn reload(mut g: Game) {
+    if g.over == 0 && g.reload <= 0.0 && g.ammo < MAG_SIZE { g.reload = RELOAD_TIME }
+}
+
+/// Advances the world by `dt` seconds. `mx`, `mz` is the wanted direction in world space.
+@export("sim_step")
+pub fn step(mut g: Game, mut zs: [Zombie], obs: [Obstacle], dt: f32, mx: f32, mz: f32, sprint: bool) {
+    if g.over == 0 {
+        step_player(mut g, obs, dt, mx, mz, sprint)
+        step_wave(mut g, mut zs, obs, dt)
+    }
+    for i in 0..zs.len() {
+        let z = zs[i]
+        if z.state == FREE { continue }
+        z.timer += dt
+        if z.state == RISING {
+            if z.timer >= RISE_TIME {
+                z.state = HUNTING
+                z.timer = 0.0
+            }
+        } else if z.state == DYING {
+            if z.timer >= DEATH_TIME { z.state = FREE }
+        } else {
+            hunt(mut g, mut z, zs, i, obs, dt)
+        }
+        zs[i] = z
+    }
+}
+
+priv fn step_player(mut g: Game, obs: [Obstacle], dt: f32, mx: f32, mz: f32, sprint: bool) {
+    let len = std.f32.sqrt(mx * mx + mz * mz)
+    if len > 0.001 {
+        // Analogue sticks may ask for less than full speed, never for more.
+        let speed: f32 = if sprint { 7.4 } else { 5.0 }
+        let k = speed * dt / std.f32.max(len, 1.0)
+        let p = resolve(g.x + mx * k, g.z + mz * k, PLAYER_RADIUS, obs)
+        g.x = p.x
+        g.z = p.z
+    }
+    g.cooldown = std.f32.max(g.cooldown - dt, 0.0)
+    if g.reload > 0.0 {
+        g.reload -= dt
+        if g.reload <= 0.0 {
+            g.reload = 0.0
+            g.ammo = MAG_SIZE
+        }
+    }
+}
+
+priv fn step_wave(mut g: Game, mut zs: [Zombie], obs: [Obstacle], dt: f32) {
+    if g.to_spawn > 0 {
+        g.spawn_timer -= dt
+        if g.spawn_timer <= 0.0 {
+            let _ok = spawn(mut g, mut zs, obs)
+            g.spawn_timer = std.f32.max(1.3 - g.wave.to_f32() * 0.1, 0.35)
+        }
+    } else if g.alive == 0 {
+        g.wave_timer -= dt
+        if g.wave_timer <= 0.0 {
+            g.wave += 1
+            g.to_spawn = wave_size(g.wave)
+            g.spawn_timer = 0.0
+            g.wave_timer = WAVE_BREAK
+            if g.wave > 1 { g.hp = std.f32.min(g.hp + 30.0, 100.0) }
+        }
+    }
+}
+
+/// Walks toward the player, keeping clear of the other zombies, and bites when close.
+priv fn hunt(mut g: Game, mut z: Zombie, zs: [Zombie], me: u64, obs: [Obstacle], dt: f32) {
+    let dx = g.x - z.x
+    let dz = g.z - z.z
+    let dist = std.f32.max(std.f32.sqrt(dx * dx + dz * dz), 0.001)
+    z.fx = dx / dist
+    z.fz = dz / dist
+    z.bite = std.f32.max(z.bite - dt, 0.0)
+    let reach = 1.0 + 0.45 * z.scale
+    if dist < reach {
+        if z.bite <= 0.0 && g.over == 0 {
+            z.bite = 1.0
+            g.hp -= if z.kind == BRUTE { 28.0 } else if z.kind == RUNNER { 8.0 } else { 12.0 }
+            if g.hp <= 0.0 {
+                g.hp = 0.0
+                g.over = 1
+            }
+        }
+        return
+    }
+    if g.over != 0 { return }
+    let vx = z.fx
+    let vz = z.fz
+    for j in 0..zs.len() {
+        if j == me || zs[j].state != HUNTING { continue }
+        let sx = z.x - zs[j].x
+        let sz = z.z - zs[j].z
+        let gap = 0.55 * (z.scale + zs[j].scale)
+        let d2 = sx * sx + sz * sz
+        if d2 < gap * gap && d2 > 0.0001 {
+            let d = std.f32.sqrt(d2)
+            vx += sx / d * 0.9
+            vz += sz / d * 0.9
+        }
+    }
+    // Steer around whatever stands right ahead, on the side that is already closer.
+    for o in obs {
+        let ox = o.x - z.x
+        let oz = o.z - z.z
+        let ahead = ox * z.fx + oz * z.fz
+        let side = ox * z.fz - oz * z.fx
+        let gap = o.r + 0.5 * z.scale
+        if ahead > 0.0 && ahead < gap + 1.0 && ahead < dist && std.f32.max(side, -side) < gap {
+            let turn: f32 = if side > 0.0 { -1.2 } else { 1.2 }
+            vx += z.fz * turn
+            vz -= z.fx * turn
+        }
+    }
+    let len = std.f32.max(std.f32.sqrt(vx * vx + vz * vz), 0.001)
+    let move_by = z.speed * dt
+    let p = resolve(z.x + vx / len * move_by, z.z + vz / len * move_by, 0.4 * z.scale, obs)
+    z.x = p.x
+    z.z = p.z
+    z.stride += move_by
+}
+
+/// Fires along a unit direction. Returns the zombie index that was hit, -1 for a miss, or -2
+/// when the gun cannot fire. The last bullet starts a reload.
+@export("sim_fire")
+pub fn fire(mut g: Game, mut zs: [Zombie], obs: [Obstacle], oy: f32, dx: f32, dy: f32, dz: f32) -> i32 {
+    if g.over != 0 || g.cooldown > 0.0 || g.reload > 0.0 || g.ammo == 0 { return -2 }
+    g.ammo -= 1
+    if g.ammo == 0 { g.reload = RELOAD_TIME }
+    g.cooldown = FIRE_DELAY
+    g.shot_head = 0
+    let best: f32 = if dy < -0.0001 { std.f32.min(oy / -dy, 80.0) } else { 80.0 }
+    for o in obs {
+        let t = hit_cylinder(g.x, oy, g.z, dx, dy, dz, o.x, o.z, o.r, o.h)
+        if t >= 0.0 && t < best { best = t }
+    }
+    let hit: i32 = -1
+    for i in 0..zs.len() {
+        let z = zs[i]
+        if z.state != HUNTING && z.state != RISING { continue }
+        // Rising zombies are still partly under the grass.
+        let sunk: f32 = if z.state == RISING { (1.0 - z.timer / RISE_TIME) * 1.9 * z.scale } else { 0.0 }
+        let body = hit_cylinder(g.x, oy, g.z, dx, dy, dz, z.x, z.z, 0.36 * z.scale, 1.42 * z.scale - sunk)
+        if body >= 0.0 && body < best {
+            best = body
+            hit = i.to_i32()
+            g.shot_head = 0
+        }
+        let head = hit_sphere(g.x, oy, g.z, dx, dy, dz, z.x, 1.66 * z.scale - sunk, z.z, 0.27 * z.scale)
+        if head >= 0.0 && head < best {
+            best = head
+            hit = i.to_i32()
+            g.shot_head = 1
+        }
+    }
+    g.shot_dist = best
+    if hit >= 0 { damage(mut g, mut zs[hit.to_u64()]) }
+    hit
+}
+
+priv fn damage(mut g: Game, mut z: Zombie) {
+    z.hp -= if g.shot_head == 1 { 100.0 } else { 36.0 }
+    if z.hp > 0.0 { return }
+    z.hp = 0.0
+    z.state = DYING
+    z.timer = 0.0
+    g.alive -= 1
+    g.kills += 1
+    let points: u32 = if z.kind == BRUTE { 50 } else if z.kind == RUNNER { 20 } else { 10 }
+    g.score += if g.shot_head == 1 { points * 2 } else { points }
+}

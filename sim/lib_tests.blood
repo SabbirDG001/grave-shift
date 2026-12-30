@@ -1,0 +1,108 @@
+namespace sim
+
+priv fn nobody() -> Zombie {
+    Zombie {
+        x: 0.0, z: 0.0, fx: 0.0, fz: 1.0, hp: 0.0, speed: 0.0, scale: 1.0
+        timer: 0.0, bite: 0.0, stride: 0.0, state: FREE, kind: WALKER
+    }
+}
+
+priv fn walker(x: f32, z: f32) -> Zombie {
+    Zombie { x, z, hp: 100.0, speed: 2.0, state: HUNTING, ..nobody() }
+}
+
+test "layout matches the offsets the renderer uses" {
+    assert std.mem.size_of<Game>() == 68
+    assert std.mem.size_of<Zombie>() == 48
+    assert std.mem.size_of<Obstacle>() == 20
+}
+
+test "obstacles leave the start clear and do not overlap" {
+    let obs = Vec.filled(40, Obstacle { x: 0.0, z: 0.0, r: 0.0, h: 0.0, kind: 0 })
+    layout(mut obs, 7)
+    for i in 0..obs.len() {
+        assert obs[i].x * obs[i].x + obs[i].z * obs[i].z > 36.0
+        for j in 0..i {
+            let dx = obs[i].x - obs[j].x
+            let dz = obs[i].z - obs[j].z
+            assert dx * dx + dz * dz > (obs[i].r + obs[j].r) * (obs[i].r + obs[j].r)
+        }
+    }
+}
+
+test "the first wave spawns away from the player" {
+    let g = fresh(3)
+    let zs = Vec.filled(40, nobody())
+    let obs: Vec<Obstacle> = []
+    for _i in 0..130 { step(mut g, mut zs, obs, 0.016, 0.0, 0.0, false) }
+    assert g.wave == 1
+    assert g.alive == 1
+    assert g.to_spawn == wave_size(1) - 1
+    assert zs[0].x * zs[0].x + zs[0].z * zs[0].z > 100.0
+}
+
+test "body shots take three hits, headshots take one" {
+    let g = fresh(1)
+    let zs: Vec<Zombie> = [walker(0.0, 5.0)]
+    let obs: Vec<Obstacle> = []
+    g.alive = 1
+    for _i in 0..3 {
+        assert fire(mut g, mut zs, obs, 1.0, 0.0, 0.0, 1.0) == 0
+        g.cooldown = 0.0
+    }
+    assert zs[0].state == DYING
+    assert g.score == 10 && g.alive == 0
+    zs[0] = walker(0.0, 5.0)
+    g.alive = 1
+    assert fire(mut g, mut zs, obs, 1.66, 0.0, 0.0, 1.0) == 0
+    assert g.shot_head == 1 && g.score == 30 && g.kills == 2
+}
+
+test "cover stops bullets and the nearest zombie takes the hit" {
+    let g = fresh(1)
+    let zs: Vec<Zombie> = [walker(0.0, 9.0), walker(0.0, 5.0)]
+    let obs: Vec<Obstacle> = []
+    assert fire(mut g, mut zs, obs, 1.0, 0.0, 0.0, 1.0) == 1
+    g.cooldown = 0.0
+    let tree: Vec<Obstacle> = [Obstacle { x: 0.0, z: 3.0, r: 0.5, h: 6.0, kind: 0 }]
+    assert fire(mut g, mut zs, tree, 1.0, 0.0, 0.0, 1.0) == -1
+    assert g.shot_dist < 2.6
+}
+
+test "an empty magazine reloads" {
+    let g = fresh(1)
+    let zs: Vec<Zombie> = [nobody()]
+    let obs: Vec<Obstacle> = []
+    for _i in 0..12 {
+        assert fire(mut g, mut zs, obs, 1.0, 0.0, 0.0, 1.0) == -1
+        g.cooldown = 0.0
+    }
+    assert g.reload > 0.0
+    assert fire(mut g, mut zs, obs, 1.0, 0.0, 0.0, 1.0) == -2
+    for _i in 0..80 { step(mut g, mut zs, obs, 0.016, 0.0, 0.0, false) }
+    assert g.ammo == MAG_SIZE
+}
+
+test "zombies walk around a tree, bite, and end the run" {
+    let g = fresh(1)
+    g.wave_timer = 1000.0
+    let zs: Vec<Zombie> = [walker(0.0, 8.0)]
+    g.alive = 1
+    let obs: Vec<Obstacle> = [Obstacle { x: 0.0, z: 4.0, r: 0.5, h: 6.0, kind: 0 }]
+    for _i in 0..400 { step(mut g, mut zs, obs, 0.016, 0.0, 0.0, false) }
+    assert g.hp < 100.0
+    for _i in 0..700 { step(mut g, mut zs, obs, 0.016, 0.0, 0.0, false) }
+    assert g.over == 1 && g.hp == 0.0
+    assert fire(mut g, mut zs, obs, 1.0, 0.0, 0.0, 1.0) == -2
+}
+
+test "the player cannot leave the fence or outrun it diagonally" {
+    let g = fresh(1)
+    g.wave_timer = 1000.0
+    let zs: Vec<Zombie> = [nobody()]
+    let obs: Vec<Obstacle> = []
+    step(mut g, mut zs, obs, 0.1, 1.0, 1.0, false)
+    assert std.f32.sqrt(g.x * g.x + g.z * g.z) < 0.501
+    for _i in 0..200 { step(mut g, mut zs, obs, 0.1, 1.0, 0.0, true) }
+    assert g.x <= ARENA - PLAYER_RADIUS
+}

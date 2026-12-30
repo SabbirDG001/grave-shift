@@ -1,1 +1,46 @@
-# grave-shift
+# Grave Shift
+
+A small first-person zombie shooter that runs in the browser.
+
+- **Rules:** [Blood](https://github.com/anomalyco/blood), compiled to a 10 KB WebAssembly module. Waves, zombie AI, collision, bullets and scoring all live in [`sim/lib.blood`](sim/lib.blood).
+- **Models and rendering:** [Three.js](https://threejs.org). Every zombie, tree and gravestone is built from primitives in [`src/models.js`](src/models.js). There are no model, texture or sound files.
+
+## Play locally
+
+The page loads WebAssembly and modules, so it needs a web server:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open <http://localhost:8000>. `game.wasm` is committed, so you only need Blood if you change the rules.
+
+## Controls
+
+| | Desktop | Touch |
+|---|---|---|
+| Move | WASD or arrow keys | drag on the left side |
+| Aim | mouse | drag on the right side |
+| Fire | left button, hold to keep firing | Fire |
+| Reload | R | Reload |
+| Run | Shift | |
+| Sound on or off | M | |
+| Pause | Esc | Pause |
+
+A headshot does almost three times the damage and scores double. Runners arrive in wave 2 and brutes in wave 3. Clearing a wave restores 30 health.
+
+## Change the rules
+
+Install Blood 0.0.26, Clang 16 or later, and `wasm-ld`. This runs the tests and rebuilds `game.wasm`:
+
+```bash
+./build.sh
+```
+
+JavaScript allocates the game state and passes it to each call. The renderer then reads positions directly from WebAssembly memory, so if you change a struct in `sim/lib.blood`, change the matching field list in `src/sim.js`.
+
+## Publish on GitHub Pages
+
+The site is static and served from the root of the repository. In **Settings > Pages**, choose **Deploy from a branch**, then `main` and `/ (root)`.
+
+Three.js is included under its [MIT license](vendor/THREE-LICENSE).

@@ -1,0 +1,58 @@
+:root { --bone: #e6e4cf; --moss: #9fb08a; --night: #0b161b; --red: #c8372d; }
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; background: var(--night); color: var(--bone);
+  font: 600 16px/1.4 "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+  touch-action: none; user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 35%, #8f1410 110%); }
+
+#hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 1px 4px #000a;
+  padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+#hud > div:not(#cross, #touch), #radar { position: absolute; }
+#hud b { display: block; font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
+#hud span { color: var(--moss); }
+.tl { top: 20px; left: 24px; }
+.bl { bottom: 20px; left: 24px; width: min(240px, 40vw); }
+.br { bottom: 20px; right: 24px; text-align: right; }
+#radar { top: 20px; right: 24px; width: 120px; height: 120px; }
+#bar { height: 12px; margin-top: 4px; background: #0008; }
+#bar i { display: block; height: 100%; background: var(--bone); transform-origin: left; }
+#bar.low i { background: var(--red); }
+#cross { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; }
+#cross::before, #cross::after, #cross i { content: ""; position: absolute; }
+#cross::before { inset: 12px 0; background: linear-gradient(90deg, var(--bone) 8px, transparent 8px 18px, var(--bone) 18px); }
+#cross::after { inset: 0 12px; background: linear-gradient(var(--bone) 8px, transparent 8px 18px, var(--bone) 18px); }
+#cross i { inset: 3px; opacity: 0; transform: rotate(45deg);
+  background: linear-gradient(var(--red), var(--red)) center/100% 2px no-repeat, linear-gradient(var(--red), var(--red)) center/2px 100% no-repeat; }
+#call { position: absolute; left: 0; right: 0; top: 24%; text-align: center; font-size: clamp(26px, 5vw, 44px); opacity: 0; transition: opacity .35s; }
+#call.on { opacity: 1; }
+
+#menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px;
+  padding: 24px max(24px, 8vw); overflow: auto; background: linear-gradient(90deg, #0b161bf2 0%, #0b161bb0 45%, transparent 85%); }
+h1 { font-size: clamp(52px, 11vw, 128px); line-height: .88; letter-spacing: -.02em; font-weight: 800; max-width: 6ch; }
+#lead { max-width: 34ch; font-size: 20px; font-weight: 500; }
+button { font: inherit; color: var(--night); background: var(--bone); border: 0; cursor: pointer; }
+#play { font-size: 22px; font-weight: 700; padding: 12px 30px; }
+#play:hover { background: #fff; }
+#play:active { transform: translateY(1px); }
+#play:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; }
+.keys { display: grid; grid-template-columns: repeat(3, auto); gap: 6px 28px; font-size: 15px; }
+.keys div { display: flex; gap: 8px; }
+.keys dd { color: var(--moss); }
+.keys-touch, #touch { display: none; }
+
+.touch .keys { display: none; }
+.touch .keys-touch, .touch #touch { display: block; }
+.touch #hud .bl { top: 92px; bottom: auto; width: 130px; }
+.touch #hud .br { bottom: 190px; }
+#touch button { position: absolute; pointer-events: auto; touch-action: none; border-radius: 50%; background: #0b161b99; color: var(--bone); border: 2px solid #e6e4cf88; }
+#tfire { right: 28px; bottom: 60px; width: 104px; height: 104px; font-size: 20px; }
+#touch #treload { right: 146px; bottom: 44px; width: 72px; height: 72px; font-size: 14px; }
+#touch #tpause { left: 50%; top: 16px; margin-left: -36px; width: 72px; height: 44px; border-radius: 4px; font-size: 14px; }
+#stick { position: absolute; left: 28px; bottom: 44px; width: 128px; height: 128px; border: 2px solid #e6e4cf66; border-radius: 50%; }
+#stick i { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; background: #e6e4cf99; }
+@media (max-height: 480px) { #menu { gap: 10px; justify-content: safe center; } h1 { max-width: none; font-size: 52px; } #radar { width: 84px; height: 84px; } }
+@media (max-width: 520px) { .keys { grid-template-columns: repeat(2, auto); } #radar { width: 92px; height: 92px; } }
