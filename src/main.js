@@ -103,6 +103,16 @@ $('speed').addEventListener('input', () => {
   sensitivity = +$('speed').value;
   try { localStorage.setItem('grave-shift-speed', sensitivity); } catch { /* private window */ }
 });
+for (const kind of ['sound', 'music']) {
+  try { $(kind).value = localStorage.getItem(`grave-shift-${kind}`) ?? 1; } catch { /* private window */ }
+  audio.volume(kind, +$(kind).value);
+  $(kind).addEventListener('input', () => {
+    audio.volume(kind, +$(kind).value);
+    try { localStorage.setItem(`grave-shift-${kind}`, $(kind).value); } catch { /* private window */ }
+  });
+  // Let the player hear what they set, also before the first game.
+  $(kind).addEventListener('change', () => { audio.unlock(); if (kind === 'sound') audio.shot(); });
+}
 
 // Some browsers report large false movements while the pointer is locked, alone or several in a
 // row, nearly always vertical. Two guards, per axis:
@@ -165,8 +175,10 @@ addEventListener('keydown', (e) => {
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
-addEventListener('blur', () => pause());
-document.addEventListener('visibilitychange', () => document.hidden && pause());
+const leave = () => { pause(); audio.hush(); };
+addEventListener('blur', leave);
+addEventListener('focus', audio.wake);
+document.addEventListener('visibilitychange', () => (document.hidden ? leave() : audio.wake()));
 addEventListener('contextmenu', (e) => e.preventDefault());
 
 if (!touch) {
@@ -325,6 +337,12 @@ function call(text) {
 
 // ---------- per frame ----------
 
+/** Where a zombie is heard: left to right, and how loud. */
+function heard(z) {
+  const dx = z.x - game.x, dz = z.z - game.z, d = Math.hypot(dx, dz) || 1;
+  return [(dx * Math.cos(yaw) - dz * Math.sin(yaw)) / d * 0.8, Math.max(0.15, 1 - d / 30)];
+}
+
 function shoot() {
   camera.getWorldDirection(dir);
   const hit = sim.fire(dir);
@@ -343,7 +361,10 @@ function shoot() {
     slots[hit].flinch = 1;
     mark = 1;
     gore.burst(end, dir, head ? 26 : 12);
-    if (z.state === DYING) gore.stain(z.x - z.fx * 0.9, z.z - z.fz * 0.9, z.scale * (head ? 1.5 : 1.1));
+    if (z.state === DYING) {
+      audio.die(...heard(z));
+      gore.stain(z.x - z.fx * 0.9, z.z - z.fz * 0.9, z.scale * (head ? 1.5 : 1.1));
+    }
   }
 }
 
@@ -450,10 +471,7 @@ function events(dt) {
   if (groanIn <= 0) {
     groanIn = 1.2 + Math.random() * 2.5;
     const near = zombies.filter((z) => z.state === HUNTING).sort((a, b) => Math.hypot(a.x - game.x, a.z - game.z) - Math.hypot(b.x - game.x, b.z - game.z))[0];
-    if (near) {
-      const dx = near.x - game.x, dz = near.z - game.z, d = Math.hypot(dx, dz) || 1;
-      audio.groan((dx * Math.cos(yaw) - dz * Math.sin(yaw)) / d * 0.8, Math.max(0.15, 1 - d / 30));
-    }
+    if (near) audio.groan(...heard(near));
   }
   if (game.over) gameOver();
 }
@@ -471,7 +489,9 @@ function frame(dt) {
     const c = Math.cos(yaw), s = Math.sin(yaw), run = down('ShiftLeft', 'ShiftRight') === 1;
     speed = Math.min(1, Math.hypot(side, ahead)) * (run ? 1.5 : 1);
     sim.step(dt, side * c - ahead * s, -side * s - ahead * c, run);
+    const stride = Math.floor(bob / Math.PI);
     bob += speed * dt * 9;
+    if (Math.floor(bob / Math.PI) > stride) audio.step();
     camera.position.set(game.x, EYE, game.z);
     // The kick is only visual and settles before the next shot, so aim never climbs.
     camera.rotation.set(pitch + (calm ? 0 : recoil * 0.012), yaw, 0);

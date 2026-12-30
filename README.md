@@ -7,6 +7,7 @@ You have the night shift at a closed mental hospital, and the old staff never cl
 - **Rules:** [Blood](https://github.com/anomalyco/blood), compiled to an 18 KB WebAssembly module. The floor plan, waves, zombie pathfinding, collision, bullets and scoring all live in [`sim/lib.blood`](sim/lib.blood).
 - **Models:** [Blender](https://www.blender.org). [`tools/build_models.py`](tools/build_models.py) makes the furniture, walls, zombies and pistol, and writes them to `assets/hospital.glb` (1.6 MB).
 - **Rendering:** [Three.js](https://threejs.org). [`src/models.js`](src/models.js) builds the hospital from the floor plan and lights it.
+- **Sound:** The effects, background noise and music in `assets/sound` (2.6 MB) were generated with [ElevenLabs](https://elevenlabs.io). [`src/audio.js`](src/audio.js) plays them, and synthesises a stand-in for most effects if a file does not load.
 
 ## Play locally
 
@@ -32,7 +33,7 @@ Then open <http://localhost:8000>. `game.wasm` is committed, so you only need Bl
 
 The game lowers its drawing quality by itself if your device cannot keep up.
 
-Set the aim speed with the slider on the start and pause screens.
+Set the aim speed and the volume of the sounds and music with the sliders on the start and pause screens.
 
 A headshot does almost three times the damage and scores double. Runners arrive in wave 2 and brutes in wave 3. Clearing a wave restores 30 health.
 
