@@ -54,6 +54,8 @@ resize();
 // ---------- state the simulation does not need ----------
 
 let mode = 'menu'; // menu, playing, paused, over
+// The mouse moves `aim`; the camera's `yaw` and `pitch` glide to it.
+const aim = { yaw: 0, pitch: 0 };
 let yaw = 0, pitch = 0, time = 0, bob = 0, recoil = 0, flash = 0, hurt = 0, mark = 0, groanIn = 3, overAt = 0;
 let seen = { hp: 100, wave: 0, reload: 0 };
 const slots = zombies.map(() => ({ models: {}, model: null, state: FREE, bite: 0, lunge: 0, flinch: 0 }));
@@ -68,9 +70,29 @@ const keys = new Set(), stick = { x: 0, y: 0 };
 let firing = false, tapped = false, everLocked = false;
 
 function look(dx, dy, k) {
-  yaw -= dx * k;
-  pitch = THREE.MathUtils.clamp(pitch - dy * k, -1.45, 1.45);
+  aim.yaw -= dx * k * sensitivity;
+  aim.pitch = THREE.MathUtils.clamp(aim.pitch - dy * k * 0.8 * sensitivity, -1.4, 1.4);
 }
+
+let sensitivity = 1;
+try { sensitivity = +localStorage.getItem('grave-shift-speed') || 1; } catch { /* private window */ }
+$('speed').value = sensitivity;
+$('speed').addEventListener('input', () => {
+  sensitivity = +$('speed').value;
+  try { localStorage.setItem('grave-shift-speed', sensitivity); } catch { /* private window */ }
+});
+
+// Browsers sometimes report one huge, false movement while the pointer is locked, most often
+// right after locking. Skip a jump far bigger than the motion around it. A real flick builds up
+// over several events, so it passes.
+let pace = 0, lockedAt = -Infinity;
+function mouseLook(e) {
+  const size = Math.hypot(e.movementX, e.movementY), glitch = size > 120 + pace * 5;
+  pace += (Math.min(size, 200) - pace) * 0.3;
+  if (glitch || performance.now() - lockedAt < 80) return;
+  look(e.movementX, e.movementY, 0.0018);
+}
+
 function moveStick(x, y) {
   stick.x = x;
   stick.y = y;
@@ -99,10 +121,13 @@ addEventListener('contextmenu', (e) => e.preventDefault());
 if (!touch) {
   addEventListener('mousedown', (e) => { if (mode === 'playing' && e.button === 0) firing = tapped = true; });
   addEventListener('mouseup', () => { firing = false; });
-  addEventListener('mousemove', (e) => { if (mode === 'playing') look(e.movementX, e.movementY, 0.0022); });
+  addEventListener('mousemove', (e) => { if (mode === 'playing') mouseLook(e); });
   document.addEventListener('pointerlockchange', () => {
-    if (document.pointerLockElement) everLocked = true;
-    else pause();
+    if (document.pointerLockElement) {
+      everLocked = true;
+      lockedAt = performance.now();
+      pace = 0;
+    } else pause();
   });
 } else {
   const drag = (el, move, done) => {
@@ -169,7 +194,7 @@ function pause() {
 function reset() {
   sim.start();
   gore.clear();
-  yaw = pitch = recoil = hurt = flash = mark = 0;
+  aim.yaw = aim.pitch = yaw = pitch = recoil = hurt = flash = mark = 0;
   seen = { hp: 100, wave: 0, reload: 0 };
 }
 
@@ -177,7 +202,13 @@ async function play() {
   audio.unlock();
   if (!touch && canvas.requestPointerLock) {
     try {
-      await canvas.requestPointerLock();
+      // Raw input skips the system's mouse acceleration. Not every system offers it.
+      try {
+        await canvas.requestPointerLock({ unadjustedMovement: true });
+      } catch (err) {
+        if (err.name !== 'NotSupportedError') throw err;
+        await canvas.requestPointerLock();
+      }
     } catch {
       // Browsers refuse to lock again right after Esc. Stay on the menu and let the player retry.
       if (everLocked) { $('lead').textContent = 'Your browser needs a second. Press the button again.'; return; }
@@ -228,7 +259,6 @@ function shoot() {
   gun.flash.getWorldPosition(tracer.position);
   tracer.lookAt(end);
   tracer.scale.z = tracer.position.distanceTo(end);
-  pitch = Math.min(pitch + 0.008, 1.45);
   if (hit >= 0) {
     const head = game.shotHead === 1, z = zombies[hit];
     audio.hit(head);
@@ -343,6 +373,9 @@ function frame(dt) {
   time += dt;
   let speed = 0;
   if (mode === 'playing') {
+    const glide = 1 - Math.exp(-dt * 40);
+    yaw += (aim.yaw - yaw) * glide;
+    pitch += (aim.pitch - pitch) * glide;
     const side = THREE.MathUtils.clamp(down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft') + stick.x, -1, 1);
     const ahead = THREE.MathUtils.clamp(down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown') - stick.y, -1, 1);
     const c = Math.cos(yaw), s = Math.sin(yaw), run = down('ShiftLeft', 'ShiftRight') === 1;
@@ -350,7 +383,8 @@ function frame(dt) {
     sim.step(dt, side * c - ahead * s, -side * s - ahead * c, run);
     bob += speed * dt * 9;
     camera.position.set(game.x, EYE, game.z);
-    camera.rotation.set(pitch, yaw, 0);
+    // The kick is only visual and settles before the next shot, so aim never climbs.
+    camera.rotation.set(pitch + (calm ? 0 : recoil * 0.012), yaw, 0);
     camera.updateMatrixWorld();
     if (firing || tapped) shoot();
     tapped = false;
@@ -390,4 +424,4 @@ $('play').textContent = 'Start shift';
 $('play').disabled = false;
 
 // Handy from the console: `(await import('./src/main.js')).debug`.
-export const debug = { sim, aim: (y, p) => { yaw = y; pitch = p; }, get mode() { return mode; } };
+export const debug = { sim, aim: (y, p) => { aim.yaw = yaw = y; aim.pitch = pitch = p; }, get mode() { return mode; }, get view() { return camera.rotation; } };

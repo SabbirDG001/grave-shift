@@ -39,6 +39,8 @@ button { font: inherit; color: var(--night); background: var(--bone); border: 0;
 #play:active { transform: translateY(1px); }
 #play:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 3px solid var(--red); outline-offset: 3px; }
+#speedrow { display: flex; align-items: center; gap: 14px; }
+#speed { width: 180px; accent-color: var(--bone); touch-action: auto; }
 .keys { display: grid; grid-template-columns: repeat(3, auto); gap: 6px 28px; font-size: 15px; }
 .keys div { display: flex; gap: 8px; }
 .keys dd { color: var(--moss); }
