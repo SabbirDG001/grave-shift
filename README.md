@@ -2,8 +2,11 @@
 
 A small first-person zombie shooter that runs in the browser.
 
-- **Rules:** [Blood](https://github.com/anomalyco/blood), compiled to a 10 KB WebAssembly module. Waves, zombie AI, collision, bullets and scoring all live in [`sim/lib.blood`](sim/lib.blood).
-- **Models and rendering:** [Three.js](https://threejs.org). Every zombie, tree and gravestone is built from primitives in [`src/models.js`](src/models.js). There are no model, texture or sound files.
+You have the night shift at a closed mental hospital, and the old staff never clocked out. Six rooms open off two corridors: ward, day room, records office, treatment room, bathroom and locker room.
+
+- **Rules:** [Blood](https://github.com/anomalyco/blood), compiled to an 18 KB WebAssembly module. The floor plan, waves, zombie pathfinding, collision, bullets and scoring all live in [`sim/lib.blood`](sim/lib.blood).
+- **Models:** [Blender](https://www.blender.org). [`tools/build_models.py`](tools/build_models.py) makes the furniture, walls, zombies and pistol, and writes them to `assets/hospital.glb` (1.6 MB).
+- **Rendering:** [Three.js](https://threejs.org). [`src/models.js`](src/models.js) builds the hospital from the floor plan and lights it.
 
 ## Play locally
 
@@ -46,6 +49,20 @@ Install Blood 0.0.26, Clang 16 or later, and `wasm-ld`. This runs the tests and 
 ```
 
 JavaScript allocates the game state and passes it to each call. The renderer then reads positions directly from WebAssembly memory, so if you change a struct in `sim/lib.blood`, change the matching field list in `src/sim.js`.
+
+## Change the hospital
+
+The floor plan is the block of text in `map_row` in `sim/lib.blood`, one letter per square metre. `#` is a wall, `W` a window, `D` a doorway, `*` a lamp, and the other letters are furniture, listed in `furniture` below it. Run `./build.sh` after a change. A test fails if part of the building cannot be reached.
+
+To change the models, edit `tools/build_models.py` and run it with Python 3.13. You do not need the Blender app:
+
+```bash
+pip install bpy==5.3.1
+```
+
+```bash
+python tools/build_models.py
+```
 
 ## Publish on GitHub Pages
 

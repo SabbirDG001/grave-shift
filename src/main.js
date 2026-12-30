@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { loadSim, MAG, EYE, RISE_TIME, DEATH_TIME, RELOAD_TIME, FREE, RISING, HUNTING, DYING } from './sim.js';
-import { buildWorld, makeZombie, poseZombie, makeGun, makeGore } from './models.js';
+import { loadSim, COLS, ROWS, WALL, WINDOW, MAG, EYE, RISE_TIME, DEATH_TIME, RELOAD_TIME, FREE, RISING, HUNTING, DYING } from './sim.js';
+import { loadModels, buildWorld, makeZombie, poseZombie, makeGun, makeGore } from './models.js';
 import * as audio from './audio.js';
 import { recordMouse, recordFrame, clearReport, buildReport } from './report.js';
 
@@ -12,7 +12,7 @@ document.body.classList.toggle('touch', touch);
 const canvas = $('view');
 let sim, renderer;
 try {
-  sim = await loadSim('game.wasm');
+  [sim] = await Promise.all([loadSim('game.wasm'), loadModels('assets/hospital.glb')]);
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 } catch (err) {
   $('lead').textContent = 'The game could not start. It needs a browser with WebGL and WebAssembly.';
@@ -21,19 +21,23 @@ try {
 }
 const { game, zombies } = sim;
 
-renderer.shadowMap.enabled = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, 1, 0.03, 220);
+const camera = new THREE.PerspectiveCamera(72, 1, 0.03, 60);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-const world = buildWorld(scene, sim.obstacles);
+const world = buildWorld(scene, sim);
 const gore = makeGore(scene);
 const gun = makeGun();
 gun.root.scale.setScalar(0.8);
 camera.add(gun.root);
+const torch = new THREE.SpotLight(0xfff0d2, 9, 26, 0.42, 0.8, 1);
+// Well behind the hand, or the hand burns out.
+torch.position.set(0.15, 0.1, 2);
+torch.target.position.set(0, -0.6, -8);
+camera.add(torch, torch.target);
 const muzzle = new THREE.PointLight(0xffc36b, 0, 16, 1.6);
 muzzle.position.set(0.1, 0, -0.8);
 camera.add(muzzle);
@@ -43,12 +47,11 @@ scene.add(tracer);
 
 // Quality steps down by itself when the game cannot hold about 45 frames per second.
 const QUALITY = [1, 0.8, 0.65, 0.5];
-let quality = 0, slow = 0, counted = 0, tick = 0;
+let quality = 0, slow = 0, counted = 0;
 function setQuality(q) {
   quality = q;
   slow = counted = 0;
   renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2) * QUALITY[q]);
-  renderer.shadowMap.autoUpdate = q === 0;
 }
 function tuneQuality(ms) {
   if (ms > 250) return; // a pause or a tab switch, not a slow frame
@@ -367,10 +370,10 @@ function drawZombies(dt) {
     s.flinch = Math.max(0, s.flinch - dt * 5);
     const rise = state === RISING ? 1 - z.timer / RISE_TIME : 0;
     const dead = state === DYING ? z.timer / DEATH_TIME : 0;
-    const fall = Math.min(1, dead * 3.6), sink = Math.max(0, (dead - 0.75) / 0.25);
+    const fall = Math.max(rise, Math.min(1, dead * 3.6)), sink = Math.max(0, (dead - 0.75) / 0.25);
     const { root } = s.model;
     root.scale.setScalar(z.scale);
-    root.position.set(z.x, -rise * 1.9 * z.scale - sink * 0.5, z.z);
+    root.position.set(z.x, -sink * 0.5, z.z);
     root.rotation.y = Math.atan2(z.fx, z.fz);
     poseZombie(s.model, { stride: z.stride, time: time + i, lunge: s.lunge, flinch: s.flinch, fall: fall * fall });
   });
@@ -393,12 +396,24 @@ function drawGun(dt, speed) {
 }
 
 const radar = $('radar').getContext('2d');
+// The floor plan, four pixels to the metre.
+const plan = Object.assign(document.createElement('canvas'), { width: COLS * 4, height: ROWS * 4 });
+const planPen = plan.getContext('2d');
+planPen.fillStyle = '#9fb4ae';
+sim.cells.forEach((k, i) => { if (k === WALL || k === WINDOW) planPen.fillRect((i % COLS) * 4, Math.floor(i / COLS) * 4, 4, 4); });
 function drawRadar() {
-  const R = 116, k = R / 26;
+  const R = 116, k = R / 18;
   radar.setTransform(1, 0, 0, 1, 120, 120);
   radar.clearRect(-120, -120, 240, 240);
   radar.fillStyle = '#0b161b88';
   radar.beginPath(); radar.arc(0, 0, R, 0, 7); radar.fill();
+  radar.save();
+  radar.clip();
+  radar.globalAlpha = 0.45;
+  radar.rotate(yaw);
+  radar.scale(k, k);
+  radar.drawImage(plan, -COLS / 2 - game.x, -ROWS / 2 - game.z, COLS, ROWS);
+  radar.restore();
   radar.fillStyle = '#e6e4cf';
   radar.beginPath(); radar.moveTo(0, -11); radar.lineTo(8, 9); radar.lineTo(-8, 9); radar.fill();
   radar.fillStyle = '#e0503f';
@@ -483,12 +498,7 @@ function frame(dt) {
     $('hurt').style.opacity = Math.max(hurt * 0.9, mode === 'over' ? 0.8 : 0, mode === 'playing' && game.hp <= 35 ? 0.35 : 0);
     if (mode === 'playing') drawHud();
   }
-  // At lower quality, shadows refresh every other frame.
-  if (quality === 0 || tick++ % 2 === 0) {
-    world.follow(camera.position.x, camera.position.z);
-    renderer.shadowMap.needsUpdate = true;
-  }
-  world.sky.position.set(camera.position.x, 0, camera.position.z);
+  if (!calm) world.flicker(time);
   renderer.render(scene, camera);
 }
 
