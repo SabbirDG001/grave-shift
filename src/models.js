@@ -121,9 +121,8 @@ export function makeGun() {
   mag.rotation.x = 0.25;
   part(g, box(0.075, 0.1, 0.085), skin, 0.006, -0.095, 0.085, false).rotation.x = 0.25;
   for (let i = 0; i < 3; i++) part(g, box(0.07, 0.024, 0.03), skin, -0.006, -0.066 - i * 0.027, 0.032 + i * 0.006, false);
-  const arm = part(g, new THREE.CylinderGeometry(0.044, 0.062, 0.42, 7), cuff, 0.03, -0.2, 0.31, false);
-  arm.rotation.x = 1.15;
-  arm.rotation.z = -0.1;
+  const arm = part(g, new THREE.CylinderGeometry(0.062, 0.046, 0.42, 7), cuff, 0.012, -0.19, 0.29, false);
+  arm.rotation.x = Math.PI - 1.15;
 
   const flash = new THREE.Group(), fire = new THREE.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
   for (let i = 0; i < 3; i++) part(flash, new THREE.ConeGeometry(0.035, 0.2 - i * 0.04, 5), fire, 0, 0, 0, false).rotation.set(-Math.PI / 2, 0, 0);
