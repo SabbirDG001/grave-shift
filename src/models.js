@@ -15,6 +15,42 @@ function part(parent, geo, material, x = 0, y = 0, z = 0, shadow = true) {
 }
 const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 
+const white = mat(0xffffff, { vertexColors: true });
+
+/** Merges meshes into one, with their colours baked into the vertices, to save draw calls. */
+function merge(meshes, toLocal, shadow) {
+  const pos = [], nor = [], col = [], v = new THREE.Vector3(), m = new THREE.Matrix4(), n = new THREE.Matrix3();
+  for (const mesh of meshes) {
+    const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry, p = g.attributes.position, q = g.attributes.normal, c = mesh.material.color;
+    m.multiplyMatrices(toLocal, mesh.matrixWorld);
+    n.getNormalMatrix(m);
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(m); pos.push(v.x, v.y, v.z);
+      v.fromBufferAttribute(q, i).applyMatrix3(n).normalize(); nor.push(v.x, v.y, v.z);
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  for (const [k, a] of [['position', pos], ['normal', nor], ['color', col]]) geo.setAttribute(k, new THREE.Float32BufferAttribute(a, 3));
+  const out = new THREE.Mesh(geo, white);
+  out.castShadow = out.receiveShadow = shadow;
+  return out;
+}
+
+/** Merges the plain meshes that share a joint, so a jointed model draws once per joint. */
+function bakeJoints(root, keep = []) {
+  root.updateMatrixWorld(true);
+  const groups = [];
+  root.traverse((o) => o.isGroup && groups.push(o));
+  for (const g of groups) {
+    const parts = g.children.filter((c) => c.isMesh && c.material.isMeshStandardMaterial && !keep.includes(c));
+    if (!parts.length) continue;
+    const one = merge(parts, g.matrixWorld.clone().invert(), true);
+    g.remove(...parts);
+    g.add(one);
+  }
+}
+
 // ---------- zombies ----------
 
 const G = {
@@ -79,6 +115,7 @@ export function makeZombie(kind) {
     return a;
   });
   const legs = [-1, 1].map((s) => limb(body, s * 0.13, 0.84, G.thigh, G.shin, look.legs, look.legs, 0.4, G.foot, boots, 0.06));
+  bakeJoints(root, [jaw]);
   return { root, body, torso, head, jaw, arms, legs, lean: look.lean, quirk: rand(-0.15, 0.15) };
 }
 
@@ -224,6 +261,7 @@ export function buildWorld(scene, obstacles) {
     sy: rand(0.5, 1.4), color: Math.random() < 0.8 ? 0x61753f : 0x8d8450, shade: rand(0.6, 1.05),
   })), false).receiveShadow = true;
 
+  const fixed = new THREE.Group(), distant = new THREE.Group();
   for (const o of obstacles) {
     let m;
     if (o.kind === 0) { m = makeTree(o.h, o.r); m.rotation.y = rand(0, 6); }
@@ -235,7 +273,7 @@ export function buildWorld(scene, obstacles) {
       r.rotation.y = rand(0, 6);
     }
     m.position.set(o.x, 0, o.z);
-    scene.add(m);
+    fixed.add(m);
   }
 
   // Iron fence.
@@ -255,8 +293,13 @@ export function buildWorld(scene, obstacles) {
   for (let i = 0; i < 26; i++) {
     const t = makeTree(rand(8, 12), 0.7), ang = (i / 26) * Math.PI * 2 + rand(-0.1, 0.1), d = rand(54, 62);
     t.position.set(Math.cos(ang) * d, 1.5, Math.sin(ang) * d);
-    t.traverse((m) => { m.castShadow = false; });
-    scene.add(t);
+    distant.add(t);
+  }
+  for (const [group, shadow] of [[fixed, true], [distant, false]]) {
+    group.updateMatrixWorld(true);
+    const meshes = [];
+    group.traverse((o) => o.isMesh && meshes.push(o));
+    scene.add(merge(meshes, new THREE.Matrix4(), shadow));
   }
 
   const sky = new THREE.Group();
@@ -278,8 +321,8 @@ export function buildWorld(scene, obstacles) {
   scene.add(sky);
 
   return {
+    sky,
     follow(x, z) {
-      sky.position.set(x, 0, z);
       // Snap to the shadow map's texel grid, or shadows shimmer as the player walks.
       const k = 52 / 2048, sx = Math.round(x / k) * k, sz = Math.round(z / k) * k;
       moon.target.position.set(sx, 0, sz);

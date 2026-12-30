@@ -21,7 +21,6 @@ try {
 }
 const { game, zombies } = sim;
 
-renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
 renderer.shadowMap.enabled = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
@@ -41,6 +40,25 @@ camera.add(muzzle);
 const tracer = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.012, 1).translate(0, 0, 0.5), new THREE.MeshBasicMaterial({ color: 0xffe2a0, transparent: true, fog: false }));
 tracer.visible = false;
 scene.add(tracer);
+
+// Quality steps down by itself when the game cannot hold about 45 frames per second.
+const QUALITY = [1, 0.8, 0.65, 0.5];
+let quality = 0, slow = 0, counted = 0, tick = 0;
+function setQuality(q) {
+  quality = q;
+  slow = counted = 0;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2) * QUALITY[q]);
+  renderer.shadowMap.autoUpdate = q === 0;
+}
+function tuneQuality(ms) {
+  if (ms > 250) return; // a pause or a tab switch, not a slow frame
+  counted++;
+  if (ms > 22) slow++;
+  if (counted < 90) return;
+  if (slow > 45 && quality < QUALITY.length - 1) setQuality(quality + 1);
+  else slow = counted = 0;
+}
+setQuality(0);
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -83,18 +101,43 @@ $('speed').addEventListener('input', () => {
   try { localStorage.setItem('grave-shift-speed', sensitivity); } catch { /* private window */ }
 });
 
-// Browsers sometimes report one huge, false movement while the pointer is locked, most often
-// right after locking. Skip a jump far bigger than the motion around it. A real flick builds up
-// over several events, so it passes.
-let pace = 0, lockedAt = -Infinity;
+// Some browsers report large false movements while the pointer is locked, alone or several in a
+// row, nearly always vertical. Two guards, per axis:
+// 1. A reading far bigger than the recent motion is dropped, unless it keeps up for `hold` ms.
+// 2. The view may only turn so fast, so whatever still gets through stays small.
+const AXES = {
+  x: { slack: 250, hold: 80, rate: 1400 * Math.PI / 180, usual: 0, since: 0, pending: 0 },
+  y: { slack: 90, hold: 200, rate: 400 * Math.PI / 180, usual: 0, since: 0, pending: 0 },
+};
+let lockedAt = -Infinity;
+function believable(axis, d, now) {
+  const size = Math.abs(d);
+  if (size <= axis.slack + axis.usual * 4) axis.since = 0;
+  else {
+    axis.since ||= now;
+    if (now - axis.since < axis.hold) return false;
+  }
+  axis.usual += (size - axis.usual) * 0.3;
+  return true;
+}
 function mouseLook(e) {
-  const size = Math.hypot(e.movementX, e.movementY), glitch = size > 120 + pace * 5;
-  pace += (Math.min(size, 200) - pace) * 0.3;
-  const skip = glitch || performance.now() - lockedAt < 80;
+  const now = performance.now();
+  // Check both axes every time, so each keeps its own history.
+  const okX = believable(AXES.x, e.movementX, now), okY = believable(AXES.y, e.movementY, now);
+  const skip = !okX || !okY || now - lockedAt < 80;
   recordMouse(e.movementX, e.movementY, skip);
   if (skip) return;
-  look(e.movementX, e.movementY, 0.0018);
+  AXES.x.pending += e.movementX * 0.0018 * sensitivity;
+  AXES.y.pending += e.movementY * 0.0018 * 0.8 * sensitivity;
 }
+/** Applies this frame's mouse movement. `ms` is the real frame time. */
+function applyMouse(ms) {
+  const t = Math.min(ms, 34) / 1000, cap = (a) => THREE.MathUtils.clamp(a.pending, -a.rate * t, a.rate * t);
+  aim.yaw -= cap(AXES.x);
+  aim.pitch = THREE.MathUtils.clamp(aim.pitch - cap(AXES.y), -1.4, 1.4);
+  AXES.x.pending = AXES.y.pending = 0;
+}
+function calmMouse() { for (const a of Object.values(AXES)) a.usual = a.since = a.pending = 0; }
 
 function moveStick(x, y) {
   stick.x = x;
@@ -103,6 +146,7 @@ function moveStick(x, y) {
 }
 function releaseInput() {
   keys.clear();
+  calmMouse();
   firing = tapped = false;
   moveStick(0, 0);
 }
@@ -130,7 +174,7 @@ if (!touch) {
     if (document.pointerLockElement) {
       everLocked = true;
       lockedAt = performance.now();
-      pace = 0;
+      calmMouse();
     } else pause();
   });
 } else {
@@ -200,7 +244,7 @@ function openReport() {
   pause();
   $('reporttext').value = buildReport(renderer.getContext(), {
     Controls: touch ? 'touch' : 'mouse and keyboard', 'Raw mouse input': rawMouse, 'Aim speed': sensitivity,
-    'Reduced motion': calm ? 'on' : 'off',
+    'Reduced motion': calm ? 'on' : 'off', 'Drawing quality': `${QUALITY[quality] * 100}%`,
     Game: `${mode}, wave ${game.wave}, ${game.alive} zombies, ${renderer.info.render.calls} draw calls`,
   });
   $('copy').textContent = 'Copy report';
@@ -439,7 +483,12 @@ function frame(dt) {
     $('hurt').style.opacity = Math.max(hurt * 0.9, mode === 'over' ? 0.8 : 0, mode === 'playing' && game.hp <= 35 ? 0.35 : 0);
     if (mode === 'playing') drawHud();
   }
-  world.follow(camera.position.x, camera.position.z);
+  // At lower quality, shadows refresh every other frame.
+  if (quality === 0 || tick++ % 2 === 0) {
+    world.follow(camera.position.x, camera.position.z);
+    renderer.shadowMap.needsUpdate = true;
+  }
+  world.sky.position.set(camera.position.x, 0, camera.position.z);
   renderer.render(scene, camera);
 }
 
@@ -447,6 +496,10 @@ let last = performance.now();
 renderer.setAnimationLoop((now) => {
   const ms = Math.max(now - last, 0);
   last = now;
+  if (mode === 'playing') {
+    applyMouse(ms);
+    tuneQuality(ms);
+  }
   frame(Math.min(ms / 1000, 0.05));
   if (mode === 'playing') {
     const moving = keys.size > 0 || stick.x !== 0 || stick.y !== 0;
@@ -459,4 +512,4 @@ $('play').textContent = 'Start shift';
 $('play').disabled = false;
 
 // Handy from the console: `(await import('./src/main.js')).debug`.
-export const debug = { sim, aim: (y, p) => { aim.yaw = yaw = y; aim.pitch = pitch = p; }, get mode() { return mode; }, get view() { return camera.rotation; } };
+export const debug = { sim, aim: (y, p) => { aim.yaw = yaw = y; aim.pitch = pitch = p; }, get mode() { return mode; }, get view() { return camera.rotation; }, get calls() { return renderer.info.render.calls; } };

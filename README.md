@@ -27,6 +27,8 @@ Then open <http://localhost:8000>. `game.wasm` is committed, so you only need Bl
 | Sound on or off | M | |
 | Pause | Esc | Pause |
 
+The game lowers its drawing quality by itself if your device cannot keep up.
+
 Set the aim speed with the slider on the start and pause screens.
 
 A headshot does almost three times the damage and scores double. Runners arrive in wave 2 and brutes in wave 3. Clearing a wave restores 30 health.
